@@ -126,11 +126,11 @@ import {
   Progress_getProgressId,
   Progress_isCurrent,
   Progress_stop,
-  Progress_scheduleTimerNotification,
   Progress_lbProgress,
 } from "../models/progress";
 import { Reps_findNextEntryAndSetIndex } from "../models/set";
 import { INativeEffect, NativeEffects_apply } from "../models/nativeEffects";
+import { ProgressMerge_restTimerEffects, ProgressMerge_scrollToMovedEntry } from "../models/progressMerge";
 import { IImportLinkData, ImportFromLink_importFromLink } from "../utils/importFromLink";
 import { getLatestMigrationVersion } from "../migrations/migrations";
 import { LogUtils_log } from "../utils/log";
@@ -488,7 +488,11 @@ async function _sync2(
 
         const probeMergeTarget = PerfProbe_isTarget();
         const probeMergeT0 = probeMergeTarget ? Date.now() : 0;
-        const merged = Storage_mergeStorage(currentStorage, result.storage, getState().deviceId);
+        const beforeProgress = currentStorage.progress?.[0];
+        const merged = ProgressMerge_scrollToMovedEntry(
+          beforeProgress,
+          Storage_mergeStorage(currentStorage, result.storage, getState().deviceId)
+        );
         const newStorage = { ...merged, history: HistoryDelta_sortNewestFirst(merged.history) };
         if (probeMergeTarget) {
           lg("perf-sync-merge", {
@@ -526,6 +530,16 @@ async function _sync2(
           ],
           "Merge synced storage"
         );
+        const afterProgress = newStorage.progress?.[0];
+        // A workout this device did not already have was started elsewhere, so its notification belongs there.
+        if (beforeProgress != null && beforeProgress !== afterProgress) {
+          const { settings, subscription } = getState().storage;
+          NativeEffects_apply(
+            env,
+            ProgressMerge_restTimerEffects(beforeProgress, afterProgress, settings, subscription, Date.now())
+          );
+          dispatch(Thunk_refreshLiveActivity());
+        }
         if (getState().storage.email !== result.email || getState().user?.id !== result.user_id) {
           dispatch({ type: "Login", email: result.email, userId: result.user_id });
         }
@@ -1236,27 +1250,11 @@ export function Thunk_handleWatchStorageMerge(storageJson: string, isLiveActivit
 
       // Merge watch storage with phone storage. amrapModal now lives on progress (not progress.ui), so it
       // version-merges across devices like setTimer — no manual propagation past the `ui` exclusion needed.
-      let mergedStorage = Storage_mergeStorage(state.storage, watchStorage, state.deviceId);
-
-      // currentEntryIndex syncs, but the workout pager only scrolls when forceUpdateEntryIndex (a device-local
-      // ui flag) flips — without this a watch-driven exercise switch highlights the thumbnail but never scrolls
-      // the pager to it. Flip the flag when the merge actually moved the shown exercise.
-      const prevEntryIndex = state.storage.progress?.[0]?.currentEntryIndex ?? 0;
-      const mergedEntryIndex = mergedStorage.progress?.[0]?.currentEntryIndex ?? 0;
-      if (mergedEntryIndex !== prevEntryIndex && mergedStorage.progress?.[0]) {
-        mergedStorage = {
-          ...mergedStorage,
-          progress: [
-            {
-              ...mergedStorage.progress[0],
-              ui: {
-                ...mergedStorage.progress[0].ui,
-                forceUpdateEntryIndex: !mergedStorage.progress[0].ui?.forceUpdateEntryIndex,
-              },
-            },
-          ],
-        };
-      }
+      const beforeProgress = state.storage.progress?.[0];
+      const mergedStorage = ProgressMerge_scrollToMovedEntry(
+        beforeProgress,
+        Storage_mergeStorage(state.storage, watchStorage, state.deviceId)
+      );
 
       if (Storage_isChanged(state.storage, mergedStorage)) {
         const mergedHistoryLen = mergedStorage.history?.length ?? 0;
@@ -1271,39 +1269,17 @@ export function Thunk_handleWatchStorageMerge(storageJson: string, isLiveActivit
 
         updateState(dispatch, [lb<IState>().p("storage").record(mergedStorage)], "Merge watch storage");
 
-        const beforeProgress = state.storage.progress?.[0];
         const afterProgress = mergedStorage.progress?.[0];
-        const timerChanged =
-          beforeProgress?.timer !== afterProgress?.timer || beforeProgress?.timerSince !== afterProgress?.timerSince;
-        if (timerChanged) {
-          if (
-            afterProgress?.timer != null &&
-            afterProgress.timerSince != null &&
-            afterProgress.timerEntryIndex != null &&
-            afterProgress.timerMode != null &&
-            Subscriptions_hasSubscription(mergedStorage.subscription)
-          ) {
-            const remaining = afterProgress.timer - (Date.now() - afterProgress.timerSince) / 1000;
-            const timerEffects: INativeEffect[] = [];
-            if (remaining > 0) {
-              Progress_scheduleTimerNotification(
-                timerEffects,
-                afterProgress,
-                afterProgress.timerEntryIndex,
-                afterProgress.timerMode,
-                mergedStorage.settings,
-                remaining,
-                afterProgress.timerSince,
-                afterProgress.timer
-              );
-            } else {
-              timerEffects.push({ type: "stopTimer" });
-            }
-            NativeEffects_apply(env, timerEffects);
-          } else {
-            env.timer.stopTimer();
-          }
-        }
+        NativeEffects_apply(
+          env,
+          ProgressMerge_restTimerEffects(
+            beforeProgress,
+            afterProgress,
+            mergedStorage.settings,
+            mergedStorage.subscription,
+            Date.now()
+          )
+        );
 
         if (afterProgress != null && beforeProgress !== afterProgress) {
           const entryIndex = afterProgress.timerEntryIndex ?? 0;
