@@ -66,11 +66,14 @@ import {
   ApiV1_listFriends,
   ApiV1_updateFriendProgram,
 } from "../utils/apiv1Friends";
+import { ApiV1_editWorkout, ApiV1_getCurrentWorkout, ApiV1_writeSets } from "../utils/apiv1Workout";
 import { IEither } from "../../src/utils/types";
 import { IMuscle, IExerciseKind } from "../../src/types";
 import * as v from "valibot";
 
 type IToolResult = IEither<unknown, IApiError>;
+
+const MCP_CLIENT = "mcp";
 
 function err(status: number, code: string, message: string): IToolResult {
   return { success: false, error: { status, code, message } };
@@ -144,6 +147,21 @@ const asNumber = (raw: unknown): unknown => {
   }
   return raw;
 };
+
+function parseJsonArrayArg(raw: unknown, name: string): IEither<unknown[], IApiError> {
+  let value: unknown;
+  try {
+    value = asJson(raw);
+  } catch (e) {
+    value = undefined;
+  }
+  return Array.isArray(value)
+    ? { success: true, data: value }
+    : {
+        success: false,
+        error: { status: 400, code: "invalid_input", message: `'${name}' must be an array of objects` },
+      };
+}
 
 // One entry per writable equipment field — keyed by IWritableEquipmentField so a new writable field
 // added to IEquipmentData/the API schema is a compile error here until MCP arg-parsing is added for it.
@@ -271,6 +289,29 @@ export async function McpToolExecutor_execute(
 
     case "delete_history_record":
       return ApiV1_deleteHistory(userId, user, parseInt(args.id as string, 10), deviceId, di);
+
+    case "get_current_workout":
+      return ApiV1_getCurrentWorkout(userId, user, di);
+
+    case "log_workout_sets": {
+      const sets = parseJsonArrayArg(args.sets, "sets");
+      return sets.success
+        ? ApiV1_writeSets(userId, user, { sets: sets.data }, { client: MCP_CLIENT, deviceId }, di)
+        : sets;
+    }
+
+    case "edit_current_workout": {
+      const operations = parseJsonArrayArg(args.operations, "operations");
+      return operations.success
+        ? ApiV1_editWorkout(
+            userId,
+            user,
+            { startTime: asNumber(args.startTime), operations: operations.data },
+            { client: MCP_CLIENT, deviceId },
+            di
+          )
+        : operations;
+    }
 
     case "list_programs":
       return ApiV1_listPrograms(userId, user, di);

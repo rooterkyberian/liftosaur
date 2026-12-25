@@ -5,7 +5,7 @@ shortDescription: "Connect AI assistants like Claude or ChatGPT to Liftosaur - c
 order: 2
 category: "Integrations"
 datePublished: "2026-03-07"
-dateModified: "2026-10-07"
+dateModified: "2026-12-25"
 ---
 
 ## What is MCP?
@@ -209,6 +209,7 @@ Once connected, you can ask the AI to:
 - **Edit programs** - "Add a fourth day focused on arms" or "Change squat progression to 5/3/1"
 - **Review programs** - "Is my program balanced? Am I hitting enough back volume?"
 - **Log workouts** - "I did 3x5 squats at 225lb and 3x8 bench at 155lb today"
+- **Adjust the workout you're doing** - "My shoulder hurts, swap bench for something easier" or "I have 20 minutes left, trim the rest". The app on your phone updates within seconds
 - **Analyze history** - "Show me my last 10 workouts" or "How has my squat progressed?"
 - **Test progressions** - simulate workouts in the playground to verify the logic works
 - **Manage custom exercises** - create, update, or delete exercises not in the built-in list
@@ -231,6 +232,16 @@ These are the tools the AI assistant can call on your behalf:
 | `create_program` | Create a new program from Liftoscript code |
 | `update_program` | Update an existing program's source code |
 | `delete_program` | Delete a program (can't delete the active one) |
+
+### Current Workout
+
+Start the workout in the app first. Changes affect only that workout, not your program.
+
+| Tool | What it does |
+|------|-------------|
+| `get_current_workout` | Get the workout in progress: exercises, sets, targets, and what's already logged |
+| `log_workout_sets` | Mark sets as done, correct logged sets, or uncheck them |
+| `edit_current_workout` | Change set targets, add or remove sets, and add, swap, remove or reorder exercises. Sets you already logged are protected |
 
 ### Workout History
 

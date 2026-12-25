@@ -6,6 +6,7 @@ import { ObjectUtils_clone } from "../utils/object";
 import { Reps_newSet } from "./set";
 import { Exercise_getIsUnilateral } from "./exercise";
 import { CollectionUtils_removeAt } from "../utils/collection";
+import { Weight_evaluateWeight, Weight_roundConvertTo } from "./weight";
 
 export function EditProgressEntry_deleteEditedSet(progress: IHistoryRecord): IHistoryRecord {
   const modal = progress.ui?.editSetModal;
@@ -21,6 +22,22 @@ export function EditProgressEntry_deleteEditedSet(progress: IHistoryRecord): IHi
     return { ...entry, sets };
   });
   return { ...progress, entries, ui: { ...progress.ui, editSetModal: undefined } };
+}
+
+export function EditProgressEntry_resolveTarget(
+  set: ISet,
+  exerciseType: IExerciseType | undefined,
+  settings: ISettings
+): ISet {
+  const evaluatedWeight = set.originalWeight
+    ? Weight_evaluateWeight(set.originalWeight, exerciseType ?? { id: "squat" }, settings)
+    : undefined;
+  const weight = evaluatedWeight
+    ? Weight_roundConvertTo(evaluatedWeight, settings, evaluatedWeight.unit, exerciseType)
+    : undefined;
+  const reps = set.minReps != null && set.reps == null ? set.minReps : set.reps;
+  const minReps = set.minReps != null && set.reps == null ? undefined : set.minReps;
+  return { ...set, weight, reps, minReps };
 }
 
 export function EditProgressEntry_showEditSetModal(

@@ -13,10 +13,10 @@ import { MenuItemEditable } from "./menuItemEditable";
 import { IconTrash } from "./icons/iconTrash";
 import { lb } from "lens-shmens";
 import { updateProgress } from "../models/state";
-import { Weight_build, Weight_evaluateWeight, Weight_roundConvertTo } from "../models/weight";
+import { Weight_build } from "../models/weight";
 import { Button } from "./button";
 import { FocusedInputFlush_flush } from "../utils/focusedInputFlush";
-import { EditProgressEntry_deleteEditedSet } from "../models/editProgressEntry";
+import { EditProgressEntry_deleteEditedSet, EditProgressEntry_resolveTarget } from "../models/editProgressEntry";
 
 interface IBottomSheetEditTargetProps {
   isHidden: boolean;
@@ -430,15 +430,7 @@ export function BottomSheetEditTargetContent(props: IBottomSheetEditTargetConten
                   if (!freshSet) {
                     return progress;
                   }
-                  const evaluatedWeight = freshSet.originalWeight
-                    ? Weight_evaluateWeight(freshSet.originalWeight, exerciseType ?? { id: "squat" }, settings)
-                    : undefined;
-                  const weight = evaluatedWeight
-                    ? Weight_roundConvertTo(evaluatedWeight, settings, evaluatedWeight.unit, exerciseType)
-                    : undefined;
-                  const reps = freshSet.minReps != null && freshSet.reps == null ? freshSet.minReps : freshSet.reps;
-                  const minReps = freshSet.minReps != null && freshSet.reps == null ? undefined : freshSet.minReps;
-                  const newSet = { ...freshSet, weight, reps, minReps };
+                  const newSet = EditProgressEntry_resolveTarget(freshSet, exerciseType, settings);
                   const newEntries = progress.entries.map((entry, i) => {
                     if (i !== entryIndex) {
                       return entry;

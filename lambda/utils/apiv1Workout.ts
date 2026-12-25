@@ -56,6 +56,10 @@ import { IApiResult, err, ok, VWeightString, MAX_NOTES_LENGTH, issuesToMessage }
 import { IEither } from "../../src/utils/types";
 import { ObjectUtils_keys } from "../../src/utils/object";
 import { IPlannerProgramExercise } from "../../src/pages/planner/models/types";
+import { VWorkoutEditInput, WorkoutEdit_apply } from "./workoutEdit";
+
+const MAX_WRITE_ATTEMPTS = 3;
+const SWAP_HISTORY_LIMIT = 200;
 
 export interface IApiWorkoutContext {
   client?: string;
@@ -700,6 +704,44 @@ async function loadWorkoutCtx(userId: string, user: ILimitedUserDao, di: IDI): P
   return ok({ settings, stats, program, evaluated: Program_evaluate(program, settings), progress });
 }
 
+// The phone writes the same record while the lifter logs sets. An unconditional write built from an older read would
+// reopen a set they just logged, so after a lost race the change is built again on a fresh read.
+async function updateLiveWorkout(
+  userId: string,
+  user: ILimitedUserDao,
+  deviceId: string,
+  di: IDI,
+  build: (ctx: IWorkoutCtx) => IApiResult<IHistoryRecord>
+): Promise<IApiResult<{ workout: IWorkoutPayload }>> {
+  const userDao = new UserDao(di);
+  let current = user;
+  for (let attempt = 1; attempt <= MAX_WRITE_ATTEMPTS; attempt += 1) {
+    const loaded = await loadWorkoutCtx(userId, current, di);
+    if (!loaded.success) {
+      return loaded;
+    }
+    const built = build(loaded.data);
+    if (!built.success) {
+      return built;
+    }
+    const isStored = await userDao.applyStorageUpdateIfUnchanged(
+      current,
+      (old) => ({ ...old, progress: [built.data] }),
+      deviceId,
+      () => []
+    );
+    if (isStored) {
+      return ok({ workout: serializeWorkout(built.data, loaded.data.evaluated, loaded.data.settings) });
+    }
+    const [fresh] = await userDao.getLimitedByIds([userId], { consistentRead: true });
+    if (fresh == null) {
+      break;
+    }
+    current = fresh;
+  }
+  return err(409, "conflict", "The workout kept changing while this was being saved. Read it again and retry");
+}
+
 export async function ApiV1_getNextWorkout(
   userId: string,
   user: ILimitedUserDao,
@@ -851,34 +893,58 @@ export async function ApiV1_writeSets(
     return err(400, "invalid_input", "'sets' must contain at least one set write");
   }
 
-  const loaded = await loadWorkoutCtx(userId, user, di);
-  if (!loaded.success) {
-    return loaded;
-  }
-  const ctx = loaded.data;
+  return updateLiveWorkout(userId, user, identity.deviceId, di, (ctx) => {
+    const scriptErrors: string[] = [];
+    const onError = (message: string): void => {
+      scriptErrors.push(message);
+    };
 
-  const scriptErrors: string[] = [];
-  const onError = (message: string): void => {
-    scriptErrors.push(message);
-  };
-
-  let progress = ctx.progress;
-  for (const write of writes) {
-    const result = applySetWrite(ctx, progress, write, onError);
-    if (!result.success) {
-      return { success: false, error: result.error };
+    let progress = ctx.progress;
+    for (const write of writes) {
+      const result = applySetWrite(ctx, progress, write, onError);
+      if (!result.success) {
+        return { success: false, error: result.error };
+      }
+      progress = result.data;
     }
-    progress = result.data;
-  }
 
-  if (scriptErrors.length > 0) {
-    di.log.log("api-v1-workout script error:", scriptErrors.join("; "));
-    return err(422, "program_error", scriptErrors[0]);
-  }
+    if (scriptErrors.length > 0) {
+      di.log.log("api-v1-workout script error:", scriptErrors.join("; "));
+      return err(422, "program_error", scriptErrors[0]);
+    }
+    return ok(progress);
+  });
+}
 
-  const next = progress;
-  await new UserDao(di).applyStorageUpdate(user, (old) => ({ ...old, progress: [next] }), identity.deviceId);
-  return ok({ workout: serializeWorkout(next, ctx.evaluated, ctx.settings) });
+// `startTime` names the workout the caller read. Without it an edit prepared for a finished workout could land on
+// the next one, where program exercises have the same entry ids.
+export async function ApiV1_editWorkout(
+  userId: string,
+  user: ILimitedUserDao,
+  input: unknown,
+  apiCtx: IApiWorkoutContext,
+  di: IDI
+): Promise<IApiResult<{ workout: IWorkoutPayload }>> {
+  const identityResult = requireIdentityHeaders(apiCtx);
+  if (identityResult.error) {
+    return { success: false, error: identityResult.error };
+  }
+  const identity = identityResult.identity;
+  const parsed = v.safeParse(VWorkoutEditInput, input ?? {});
+  if (!parsed.success) {
+    return err(400, "invalid_input", issuesToMessage(parsed.issues));
+  }
+  const { startTime, operations } = parsed.output;
+  const history = operations.some((o) => o.type === "swap_exercise")
+    ? await new UserDao(di).getHistoryByUserId(userId, { limit: SWAP_HISTORY_LIMIT })
+    : [];
+
+  return updateLiveWorkout(userId, user, identity.deviceId, di, (ctx) => {
+    if (ctx.progress.startTime !== startTime) {
+      return err(409, "workout_mismatch", "The workout in progress is not the one you asked to edit. Read it again");
+    }
+    return WorkoutEdit_apply(ctx.progress, operations, { settings: ctx.settings, program: ctx.evaluated, history });
+  });
 }
 
 function summarize(

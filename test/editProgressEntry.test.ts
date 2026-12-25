@@ -1,7 +1,9 @@
 import "mocha";
 import { expect } from "chai";
-import { EditProgressEntry_deleteEditedSet } from "../src/models/editProgressEntry";
-import { IHistoryEntry, IHistoryRecord, ISet } from "../src/types";
+import { EditProgressEntry_deleteEditedSet, EditProgressEntry_resolveTarget } from "../src/models/editProgressEntry";
+import { Settings_build } from "../src/models/settings";
+import { Weight_build, Weight_buildPct } from "../src/models/weight";
+import { IExerciseType, IHistoryEntry, IHistoryRecord, ISet, ISettings } from "../src/types";
 
 function buildSet(id: string, index: number): ISet {
   return { vtype: "set", id, index, reps: 5 };
@@ -44,5 +46,31 @@ describe("EditProgressEntry_deleteEditedSet", () => {
   it("leaves progress unchanged when the modal has no set index", () => {
     const progress = buildRecord([buildEntry("squat", [buildSet("s0", 0)])]);
     expect(EditProgressEntry_deleteEditedSet(progress)).to.equal(progress);
+  });
+});
+
+describe("EditProgressEntry_resolveTarget", () => {
+  const squat: IExerciseType = { id: "squat", equipment: "barbell" };
+  const settings: ISettings = {
+    ...Settings_build(),
+    exerciseData: { squat_barbell: { rm1: Weight_build(200, "lb") } },
+  };
+
+  it("turns a percentage of the 1RM into a loadable weight and keeps the percentage", () => {
+    const set = { ...buildSet("s0", 0), originalWeight: Weight_buildPct(75) };
+    const result = EditProgressEntry_resolveTarget(set, squat, settings);
+    expect(result.weight).to.deep.equal(Weight_build(150, "lb"));
+    expect(result.originalWeight).to.deep.equal(Weight_buildPct(75));
+  });
+
+  it("clears the weight when the target has none", () => {
+    const set = { ...buildSet("s0", 0), weight: Weight_build(100, "lb") };
+    expect(EditProgressEntry_resolveTarget(set, squat, settings).weight).to.equal(undefined);
+  });
+
+  it("reads a lone lower bound as the rep target", () => {
+    const set = { ...buildSet("s0", 0), reps: undefined, minReps: 6 };
+    const result = EditProgressEntry_resolveTarget(set, squat, settings);
+    expect([result.reps, result.minReps]).to.deep.equal([6, undefined]);
   });
 });
