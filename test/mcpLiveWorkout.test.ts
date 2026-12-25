@@ -374,6 +374,112 @@ describe("MCP changes to the workout in progress", () => {
     expect(phone.state.storage.history.map((h) => h.entries[0].sets[0].completedReps)).to.deep.equal([5]);
   });
 
+  describe("sets the phone logged offline, in a workout that MCP then finished", () => {
+    const allDone = [
+      [5, 5, 5],
+      [5, 5, 5],
+      [5, 5, 5],
+    ];
+
+    async function logOffline(reps: (number | undefined)[][]): Promise<void> {
+      mockFetch.hasConnection = false;
+      await phone.run(SyncTestUtils_completeCurrentProgramRepsActions(phone.state, reps));
+      mockFetch.hasConnection = true;
+    }
+
+    function completedReps(record: IHistoryRecord): (number | undefined)[][] {
+      return record.entries.map((e) => e.sets.map((s) => (s.isCompleted ? s.completedReps : undefined)));
+    }
+
+    async function serverHistory(): Promise<string> {
+      return (await callTool("get_history")).text;
+    }
+
+    it("adds them to the finished workout and runs the progression with them", async () => {
+      const { startTime, entries } = await currentWorkout();
+      const firstRow = entries[0].sets[0].setId;
+      await callTool("log_workout_sets", { sets: [{ setId: firstRow, completed: { reps: 5 } }] });
+      await logOffline([
+        [undefined, 5, 5],
+        [5, 5, 5],
+        [5, 5, 5],
+      ]);
+      expect((await callTool("finish_workout", { startTime })).isError).to.equal(false);
+
+      await receivePush();
+      const { storage } = phone.state;
+      expect(storage.progress).to.deep.equal([]);
+      expect(storage.history.length).to.equal(1);
+      expect(completedReps(storage.history[0])).to.deep.equal(allDone);
+      const day1 = storage.programs[0].planner!.weeks[0].days[0].exerciseText;
+      expect(day1).to.contain("97.5lb");
+      expect(day1).to.contain("Squat / 2x5, 1x5+ / 50lb");
+      expect(storage.programs[0].nextDay).to.equal(2);
+
+      expect(await serverHistory()).to.contain("Squat / 3x5 45lb");
+      expect((await callTool("get_program", { id: "current" })).text).to.contain("97.5lb");
+    });
+
+    it("adds them after the app was restarted without its sync baseline", async () => {
+      const { startTime } = await currentWorkout();
+      await logOffline(allDone);
+      await callTool("finish_workout", { startTime });
+      await phone.run([
+        SyncTestUtils_mockDispatch((ds) =>
+          updateState(ds, [lb<IState>().p("lastSynced").record(undefined)], "Restart")
+        ),
+      ]);
+
+      await receivePush();
+      expect(completedReps(phone.state.storage.history[0])).to.deep.equal(allDone);
+    });
+
+    it("leaves a set open that was unchecked elsewhere after the phone synced it", async () => {
+      const { startTime, entries } = await currentWorkout();
+      await phone.run(SyncTestUtils_completeCurrentProgramRepsActions(phone.state, [[5]]));
+      await callTool("log_workout_sets", { sets: [{ setId: entries[0].sets[0].setId, completed: null }] });
+      await logOffline([[undefined, 5]]);
+      await callTool("finish_workout", { startTime });
+
+      await receivePush();
+      expect(completedReps(phone.state.storage.history[0])[0]).to.deep.equal([undefined, 5, undefined]);
+    });
+
+    it("keeps the program as it is when it was edited after the finish", async () => {
+      const { startTime } = await currentWorkout();
+      await logOffline(allDone);
+      await callTool("finish_workout", { startTime });
+      const text = "# Week 1\n## Day 1\nSquat / 1x1 200lb";
+      const updated = await callTool("update_program", { id: "current", text });
+      expect(updated.isError, updated.text).to.equal(false);
+
+      await receivePush();
+      expect(completedReps(phone.state.storage.history[0])).to.deep.equal(allDone);
+      expect(phone.state.storage.programs[0].planner!.weeks[0].days[0].exerciseText).to.contain("200lb");
+    });
+
+    it("adds them when MCP has already started the next workout", async () => {
+      const { startTime } = await currentWorkout();
+      await logOffline(allDone);
+      await callTool("finish_workout", { startTime });
+      const next = await callTool("start_workout");
+
+      await receivePush();
+      expect(onPhone().startTime).to.equal(next.data.workout.startTime);
+      expect(completedReps(phone.state.storage.history[0])).to.deep.equal(allDone);
+    });
+
+    it("drops them when the workout was discarded", async () => {
+      const { startTime } = await currentWorkout();
+      await logOffline(allDone);
+      await callTool("discard_workout", { startTime });
+
+      await receivePush();
+      expect(phone.state.storage.history).to.deep.equal([]);
+      expect(phone.state.storage.progress).to.deep.equal([]);
+    });
+  });
+
   it("saves no history when the phone discards the workout while it is being finished", async () => {
     const { startTime } = await currentWorkout();
     const transactWrite = di.dynamo.transactWrite.bind(di.dynamo);

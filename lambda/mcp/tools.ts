@@ -363,7 +363,7 @@ const mcpToolsWithoutOutputSchema: Omit<IMcpToolDef, "outputSchema">[] = [
   {
     name: "finish_workout",
     description:
-      "Finish the workout in progress: saves it to history, runs the program's progressions, and moves the program to its next day. It closes in the user's app within seconds and can't be reopened. Sets that are not logged are saved as not done. Sets logged on a phone that is offline have not arrived yet and are lost. So call get_current_workout first, and if sets are still open, ask the user whether they are done. Finishing the same workout again returns the first result. Returns a summary with nextDay.",
+      "Finish the workout in progress: saves it to history, runs the program's progressions, and moves the program to its next day. It closes in the user's app within seconds and can't be reopened. Sets that are not logged are saved as not done. Call get_current_workout first, and if sets are still open, ask the user whether they are done. Sets logged on a phone that is offline are not in the result yet; the phone adds them to the history record when it syncs. Finishing the same workout again returns the first result. Returns a summary with nextDay.",
     annotations: { title: "Finish workout", readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     inputSchema: {
       type: "object",

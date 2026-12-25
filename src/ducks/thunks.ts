@@ -135,6 +135,7 @@ import {
   ProgressMerge_scrollToMovedEntry,
   ProgressMerge_showsNotification,
 } from "../models/progressMerge";
+import { RestoreUnsyncedSets_apply } from "../models/restoreUnsyncedSets";
 import { IImportLinkData, ImportFromLink_importFromLink } from "../utils/importFromLink";
 import { getLatestMigrationVersion } from "../migrations/migrations";
 import { LogUtils_log } from "../utils/log";
@@ -525,6 +526,7 @@ async function _sync2(
             newVersions: JSON.stringify(result.storage._versions?.programs),
           });
         }
+        const syncedVersions = getState().lastSynced?.versions;
         updateState(
           dispatch,
           [
@@ -534,6 +536,11 @@ async function _sync2(
           ],
           "Merge synced storage"
         );
+        const { storage: mergedStorage, deviceId } = getState();
+        const restored = RestoreUnsyncedSets_apply(currentStorage, mergedStorage, syncedVersions, deviceId, Date.now());
+        if (restored != null) {
+          updateState(dispatch, [lb<IState>().p("storage").record(restored)], "Restore unsynced sets");
+        }
         const afterProgress = newStorage.progress?.[0];
         const hasNotification = ProgressMerge_showsNotification(beforeProgress, afterProgress);
         if (beforeProgress != null || hasNotification) {

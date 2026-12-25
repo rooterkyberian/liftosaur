@@ -237,7 +237,7 @@ These are the tools the AI assistant can call on your behalf:
 
 Changes show up in the app within seconds. Editing a workout affects only that workout, not your program. Finishing it runs your program's progressions, the same as the Finish button in the app.
 
-If your phone is offline, wait until it has synced before you finish through your assistant. Sets the phone hasn't sent yet are lost.
+If your phone is offline when your assistant finishes the workout, the sets you logged on it are added to the finished workout as soon as the phone syncs. The program's progressions then run again with those sets, unless the program changed in the meantime.
 
 | Tool | What it does |
 |------|-------------|
