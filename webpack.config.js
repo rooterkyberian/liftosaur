@@ -3,6 +3,7 @@ const {
   api: localapidomain,
   port: localport = 8080,
   apiPort: localapiport = 3000,
+  apiHost: localapihost = `https://${localapidomain}.liftosaur.com:${localapiport}`,
 } = require("./localdomain");
 
 const path = require("path");
@@ -27,7 +28,7 @@ try {
 const bundleVersionWatchIos = 1;
 const bundleVersionWatchAndroid = 1;
 
-const localapi = `https://${localapidomain}.liftosaur.com:${localapiport}/`;
+const localapi = `${localapihost}/`;
 const local = `https://${localdomain}.liftosaur.com:${localport}/`;
 
 const isDev = process.env.NODE_ENV !== "production";
@@ -272,7 +273,7 @@ const mainConfig = {
           ? process.env.STAGE
             ? "https://api3-dev.liftosaur.com"
             : "https://api3.liftosaur.com"
-          : `https://${localapidomain}.liftosaur.com:${localapiport}`
+          : localapihost
       ),
       __ENV__: JSON.stringify(process.env.NODE_ENV === "production" ? "production" : "development"),
       __HOST__: JSON.stringify(

@@ -94,6 +94,22 @@ $ npm start
 
 Then, open http://localhost:8080/app. That's it! But that will only give you offline-like experience, so there will be no local API server running.
 
+## Running the server without AWS
+
+`npm run start:server:memory` runs the real backend, MCP server included, on the in-memory stand-ins the tests use. It needs no AWS account, certificates or DNS. It creates one test account with a program and an API key, and prints them. All data is gone after a restart.
+
+1. Add `apiHost: "http://localhost:3000"` to `localdomain.js`. That file is git-ignored.
+2. Run `npm run start:server:memory`.
+3. Connect an MCP client: `claude mcp add --transport http liftosaur-local http://localhost:3000/mcp --header "Authorization: Bearer lftsk_local"`.
+4. Browser: run `npm start`, open `http://localhost:8080/app/index.html`, and sign in with the printed email and password.
+5. Android over USB: run `npm run rn:start`, then `adb reverse tcp:3000 tcp:3000` and `npm run android`. A debug build has the same package name as the store app, so sync your data and uninstall the store app first, or use an emulator.
+
+This backend sends no push messages. The app picks up a change when you reload the page, bring the Android app back to the foreground, or change something in the app.
+
+The list of built-in programs does not load in this setup, because the app requests it from `local.liftosaur.com`. The loading spinner stays on for that reason.
+
+## Running the server with AWS
+
 Running the server is a bit trickier, and frankly still tied to `liftosaur.com` domain, so probably would not be easy to run, you'd need to modify a bunch of things in `liftosaur-cdk/liftosaur-cdk.ts` file. If you still want to try, then you need to set up AWS account, add `AWS_ACCESS_KEY_ID`,`AWS_SECRET_ACCESS_KEY`,`AWS_REGION` env vars, and set the necessary permission policies for your user:
 
 - SecretsManagerReadWrite

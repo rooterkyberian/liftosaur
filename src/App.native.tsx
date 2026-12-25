@@ -8,7 +8,7 @@ import { RollbarUtils_config } from "./utils/rollbar";
 import { AppAttribution_get } from "./utils/appAttribution";
 import { Ota_init, Ota_activeBundleIdSync } from "./utils/ota";
 import { RN_COMMIT_HASH, RN_FULL_COMMIT_HASH } from "./rnBuildInfo";
-import { localdomain, localapidomain, localport, localapiport } from "./localdomain";
+import { localdomain, localport, localapihost } from "./localdomain";
 
 declare let Rollbar: RB;
 
@@ -26,9 +26,7 @@ const useLocal = __DEV__ || (typeof __PERF__ !== "undefined" && __PERF__ === tru
 const localAssets = typeof __LOCAL_ASSETS__ !== "undefined" && __LOCAL_ASSETS__ === true;
 const nativeHost =
   useLocal || localAssets ? `https://${localdomain}.liftosaur.com:${localport}` : "https://www.liftosaur.com";
-const nativeApiHost = useLocal
-  ? `https://${localapidomain}.liftosaur.com:${localapiport}`
-  : "https://api3.liftosaur.com";
+const nativeApiHost = useLocal ? localapihost : "https://api3.liftosaur.com";
 const globalAny = globalThis as unknown as {
   __HOST__: string;
   __API_HOST__: string;
