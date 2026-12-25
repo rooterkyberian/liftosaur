@@ -1,3 +1,4 @@
+import { execFile } from "child_process";
 import http from "http";
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import Rollbar from "rollbar";
@@ -6,12 +7,15 @@ import { FreeUserDao } from "../lambda/dao/freeUserDao";
 import { UserDao } from "../lambda/dao/userDao";
 import { ApiV1_createProgram } from "../lambda/utils/apiv1";
 import { LogUtil } from "../lambda/utils/log";
+import { PushSync_register } from "../lambda/utils/pushSync";
 import { localapiport } from "../src/localdomain";
 import { buildMockDi } from "../test/utils/mockDi";
 
 const EMAIL = "test@example.com";
 const PASSWORD = "password";
 const API_KEY = "lftsk_local";
+const ADB_TOKEN = "adb";
+const ADB_RECEIVER = "com.liftosaur.www.twa/.push.LocalPushReceiver";
 const PROGRAM = `# Week 1
 ## Day 1
 Squat / 3x5 100lb / progress: lp(5lb)
@@ -47,6 +51,15 @@ function cookieForHost(cookie: string, host: string): string {
   return host.split(":")[0].endsWith(".liftosaur.com") ? cookie : cookie.replace(/;\s*Domain=[^;]*/i, "");
 }
 
+function sendPushOverAdb(message: string): void {
+  const data: Record<string, string> = JSON.parse(JSON.parse(message).GCM).fcmV1Message.message.data;
+  const extras = Object.entries(data).flatMap(([key, value]) => ["--es", key, value]);
+  execFile("adb", ["shell", "am", "broadcast", "-n", ADB_RECEIVER, ...extras], (error, _stdout, stderr) => {
+    const reason = error && "code" in error && error.code === "ENOENT" ? "adb is not installed" : stderr.trim();
+    console.log(error ? `push not sent: ${reason}` : `push sent over adb: ${JSON.stringify(data)}`);
+  });
+}
+
 async function createTestAccount(handler: IHandler, di: ReturnType<typeof buildMockDi>): Promise<void> {
   const response = await handler(
     {
@@ -61,6 +74,7 @@ async function createTestAccount(handler: IHandler, di: ReturnType<typeof buildM
   const userId = JSON.parse(response.body).user_id;
   await new FreeUserDao(di).create(userId, Date.now() + YEAR_MS, true);
   await new ApiKeyDao(di).bindKey(API_KEY, userId, "Local MCP");
+  await PushSync_register(di, userId, { deviceId: "and_adb", platform: "android", token: ADB_TOKEN });
 
   const userDao = new UserDao(di);
   const user = await userDao.getLimitedById(userId);
@@ -86,7 +100,11 @@ async function main(): Promise<void> {
   const di = buildMockDi(new LogUtil(), async (input) => {
     throw new Error(`The local backend makes no outside requests: ${input}`);
   });
-  di.sns.onPublish = async (endpointArn) => console.log(`push -> ${endpointArn}`);
+  di.sns.onPublish = async (endpointArn) => {
+    if (endpointArn.endsWith(`/${ADB_TOKEN}`)) {
+      sendPushOverAdb(di.sns.published[di.sns.published.length - 1].message);
+    }
+  };
   const handler = getRawHandler(() => di) as unknown as IHandler;
   await createTestAccount(handler, di);
 

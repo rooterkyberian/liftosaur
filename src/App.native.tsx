@@ -8,7 +8,7 @@ import { RollbarUtils_config } from "./utils/rollbar";
 import { AppAttribution_get } from "./utils/appAttribution";
 import { Ota_init, Ota_activeBundleIdSync } from "./utils/ota";
 import { RN_COMMIT_HASH, RN_FULL_COMMIT_HASH } from "./rnBuildInfo";
-import { localdomain, localport, localapihost } from "./localdomain";
+import { localhost, localapihost } from "./localdomain";
 
 declare let Rollbar: RB;
 
@@ -24,8 +24,7 @@ declare const __LOCAL_ASSETS__: boolean | undefined;
 // A PERF=1 release build also targets local: its traces post to the devserver's /api/_dev/perf.
 const useLocal = __DEV__ || (typeof __PERF__ !== "undefined" && __PERF__ === true);
 const localAssets = typeof __LOCAL_ASSETS__ !== "undefined" && __LOCAL_ASSETS__ === true;
-const nativeHost =
-  useLocal || localAssets ? `https://${localdomain}.liftosaur.com:${localport}` : "https://www.liftosaur.com";
+const nativeHost = useLocal || localAssets ? localhost : "https://www.liftosaur.com";
 const nativeApiHost = useLocal ? localapihost : "https://api3.liftosaur.com";
 const globalAny = globalThis as unknown as {
   __HOST__: string;

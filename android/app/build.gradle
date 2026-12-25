@@ -133,13 +133,14 @@ android {
         buildConfig true
     }
     signingConfigs {
+        // Without either file, Gradle signs with ~/.android/debug.keystore and creates it when it is missing.
         debug {
-            if (keystoreProperties['storeFile']) {
+            if (keystoreProperties['storeFile'] && file(keystoreProperties['storeFile']).exists()) {
                 storeFile file(keystoreProperties['storeFile'])
                 storePassword keystoreProperties['storePassword']
                 keyAlias keystoreProperties['keyAlias']
                 keyPassword keystoreProperties['keyPassword']
-            } else {
+            } else if (file('debug.keystore').exists()) {
                 storeFile file('debug.keystore')
                 storePassword 'android'
                 keyAlias 'androiddebugkey'

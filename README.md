@@ -98,15 +98,13 @@ Then, open http://localhost:8080/app. That's it! But that will only give you off
 
 `npm run start:server:memory` runs the real backend, MCP server included, on the in-memory stand-ins the tests use. It needs no AWS account, certificates or DNS. It creates one test account with a program and an API key, and prints them. All data is gone after a restart.
 
-1. Add `apiHost: "http://localhost:3000"` to `localdomain.js`. That file is git-ignored.
+1. Add `host: "http://localhost:8080"` and `apiHost: "http://localhost:3000"` to `localdomain.js`. That file is git-ignored.
 2. Run `npm run start:server:memory`.
 3. Connect an MCP client: `claude mcp add --transport http liftosaur-local http://localhost:3000/mcp --header "Authorization: Bearer lftsk_local"`.
 4. Browser: run `npm start`, open `http://localhost:8080/app/index.html`, and sign in with the printed email and password.
-5. Android over USB: run `npm run rn:start`, then `adb reverse tcp:3000 tcp:3000` and `npm run android`. A debug build has the same package name as the store app, so sync your data and uninstall the store app first, or use an emulator.
+5. Android over USB: keep `npm start` running for the list of built-in programs, and run `npm run rn:start`. Then run `adb reverse tcp:3000 tcp:3000`, `adb reverse tcp:8080 tcp:8080` and `npm run android`. A debug build has the same package name as the store app, so sync your data and uninstall the store app first, or use an emulator.
 
-This backend sends no push messages. The app picks up a change when you reload the page, bring the Android app back to the foreground, or change something in the app.
-
-The list of built-in programs does not load in this setup, because the app requests it from `local.liftosaur.com`. The loading spinner stays on for that reason.
+Push messages reach a debug build over `adb`, so an MCP change shows on the phone right away. In production Firebase delivers them. With more than one device attached, set `ANDROID_SERIAL` for the backend. The browser gets no push messages, so reload the page there.
 
 ## Running the server with AWS
 

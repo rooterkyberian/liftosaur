@@ -2,6 +2,7 @@ const {
   main: localdomain,
   api: localapidomain,
   port: localport = 8080,
+  host: localhost = `https://${localdomain}.liftosaur.com:${localport}`,
   apiPort: localapiport = 3000,
   apiHost: localapihost = `https://${localapidomain}.liftosaur.com:${localapiport}`,
 } = require("./localdomain");
@@ -29,7 +30,7 @@ const bundleVersionWatchIos = 1;
 const bundleVersionWatchAndroid = 1;
 
 const localapi = `${localapihost}/`;
-const local = `https://${localdomain}.liftosaur.com:${localport}/`;
+const local = `${localhost}/`;
 
 const isDev = process.env.NODE_ENV !== "production";
 
@@ -281,7 +282,7 @@ const mainConfig = {
           ? process.env.STAGE
             ? "https://stage.liftosaur.com"
             : "https://www.liftosaur.com"
-          : `https://${localdomain}.liftosaur.com:${localport}`
+          : localhost
       ),
     }),
     new CopyPlugin([
