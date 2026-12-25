@@ -256,6 +256,160 @@ describe("MCP changes to the workout in progress", () => {
     expect([missing.isError, missing.text]).to.deep.equal([true, "'sets' must be an array of objects"]);
   });
 
+  function exerciseIds(): string[] {
+    return onPhone().entries.map((e) => e.exercise.id);
+  }
+
+  async function discardOnPhone(): Promise<void> {
+    await phone.run([{ type: "DeleteProgress", id: 0 }]);
+    expect(phone.state.storage.progress).to.deep.equal([]);
+  }
+
+  it("starts the next workout, which then opens on the phone with its notification", async () => {
+    await discardOnPhone();
+    const bridge = phone.env.workout as MockWorkoutBridge;
+    bridge.liveActivityStates = [];
+    di.sns.published = [];
+
+    const started = await callTool("start_workout");
+    expect(started.isError, started.text).to.equal(false);
+    expect(di.sns.published.length).to.equal(1);
+    await receivePush();
+    expect(onPhone().startTime).to.equal(started.data.workout.startTime);
+    expect(exerciseIds()).to.deep.equal(["bentOverRow", "benchPress", "squat"]);
+    expect(bridge.liveActivityStates.length).to.be.greaterThan(0);
+
+    await phone.run(SyncTestUtils_completeCurrentProgramRepsActions(phone.state, [[5]]));
+    expect((await currentWorkout()).entries[0].sets[0].completed.reps).to.equal(5);
+    const again = await callTool("start_workout");
+    expect(again.data.workout.startTime).to.equal(started.data.workout.startTime);
+    expect(again.data.workout.entries[0].sets[0].completed.reps).to.equal(5);
+  });
+
+  it("starts a chosen day or an empty workout, and refuses while a different one is in progress", async () => {
+    const other = { week: "1", dayInWeek: "2" };
+    const refused = await callTool("start_workout", other);
+    expect([refused.isError, refused.text]).to.deep.equal([true, "A different workout is already in progress"]);
+
+    await discardOnPhone();
+    const day2 = await callTool("start_workout", other);
+    expect(day2.data.workout.dayData, day2.text).to.deep.equal({ week: 1, dayInWeek: 2, day: 2 });
+    await callTool("discard_workout", { startTime: day2.data.workout.startTime });
+
+    const programsBefore = JSON.stringify(phone.state.storage.programs);
+    const empty = await callTool("start_workout", { programId: "emptyprogram" });
+    expect(empty.data.workout.entries, empty.text).to.deep.equal([]);
+    await edit({ type: "add_exercise", exercise: "Bicep Curl, Dumbbell", sets: [{ reps: 12, weight: "20lb" }] });
+    await receivePush();
+    expect(summary(onPhone())).to.deep.equal(["bicepCurl: 12x20"]);
+    const finished = await callTool("finish_workout", { startTime: empty.data.workout.startTime });
+    expect(finished.isError, finished.text).to.equal(false);
+    await receivePush();
+    expect(JSON.stringify(phone.state.storage.programs)).to.equal(programsBefore);
+  });
+
+  it("does not replace a workout the phone starts at the same moment", async () => {
+    await discardOnPhone();
+    const transactWrite = di.dynamo.transactWrite.bind(di.dynamo);
+    const stub = sandbox.stub(di.dynamo, "transactWrite");
+    stub.onFirstCall().callsFake(async (args) => {
+      await SyncTestUtils_startWorkout(phone);
+      return transactWrite(args);
+    });
+    stub.callsFake(transactWrite);
+
+    const started = await callTool("start_workout", { week: 1, dayInWeek: 2 });
+    expect([started.isError, started.text]).to.deep.equal([true, "A different workout is already in progress"]);
+    expect((await currentWorkout()).startTime).to.equal(onPhone().startTime);
+  });
+
+  it("finishes the workout: history, progression and next day reach the phone, and the notification ends", async () => {
+    const { startTime, entries } = await currentWorkout();
+    await callTool("log_workout_sets", {
+      sets: entries.flatMap((e: any) => e.sets.map((s: any) => ({ setId: s.setId, completed: { reps: 5 } }))),
+    });
+    await receivePush();
+    bridgeLog.reset();
+    di.sns.published = [];
+
+    const finished = await callTool("finish_workout", { startTime: `${startTime}` });
+    expect(finished.isError, finished.text).to.equal(false);
+    expect(finished.data.workout.nextDay.day).to.equal(2);
+    expect(di.sns.published.length).to.equal(1);
+    await receivePush();
+
+    const { storage } = phone.state;
+    expect(storage.progress).to.deep.equal([]);
+    expect(storage.history.map((h) => [h.id, h.source])).to.deep.equal([[startTime, undefined]]);
+    expect(storage.history[0].entries.map((e) => e.sets.map((s) => s.completedReps))).to.deep.equal([
+      [5, 5, 5],
+      [5, 5, 5],
+      [5, 5, 5],
+    ]);
+    expect(storage.programs[0].nextDay).to.equal(2);
+    expect(storage.programs[0].planner?.weeks[0].days[0].exerciseText).to.contain("97.5lb");
+    expect(bridgeLog.names()).to.include("workout.discardWorkout");
+
+    const again = await callTool("finish_workout", { startTime });
+    expect(again.data.workout).to.deep.equal(finished.data.workout);
+    await receivePush();
+    expect(phone.state.storage.history.length).to.equal(1);
+    expect(phone.state.storage.programs[0].nextDay).to.equal(2);
+  });
+
+  it("includes a set the phone logs while the workout is being finished", async () => {
+    const { startTime } = await currentWorkout();
+    const transactWrite = di.dynamo.transactWrite.bind(di.dynamo);
+    const stub = sandbox.stub(di.dynamo, "transactWrite");
+    stub.onFirstCall().callsFake(async (args) => {
+      await phone.run(SyncTestUtils_completeCurrentProgramRepsActions(phone.state, [[5]]));
+      return transactWrite(args);
+    });
+    stub.callsFake(transactWrite);
+
+    const finished = await callTool("finish_workout", { startTime });
+    expect(finished.isError, finished.text).to.equal(false);
+    expect(stub.callCount).to.equal(2);
+    await receivePush();
+    expect(phone.state.storage.history.map((h) => h.entries[0].sets[0].completedReps)).to.deep.equal([5]);
+  });
+
+  it("saves no history when the phone discards the workout while it is being finished", async () => {
+    const { startTime } = await currentWorkout();
+    const transactWrite = di.dynamo.transactWrite.bind(di.dynamo);
+    const stub = sandbox.stub(di.dynamo, "transactWrite");
+    stub.onFirstCall().callsFake(async (args) => {
+      await discardOnPhone();
+      return transactWrite(args);
+    });
+    stub.callsFake(transactWrite);
+
+    const finished = await callTool("finish_workout", { startTime });
+    expect([finished.isError, finished.text]).to.deep.equal([
+      true,
+      `No workout in progress with startTime ${startTime}`,
+    ]);
+    await receivePush();
+    expect(phone.state.storage.history).to.deep.equal([]);
+  });
+
+  it("discards the named workout only, and the phone drops it without a history record", async () => {
+    const { startTime } = await currentWorkout();
+    const wrong = await callTool("discard_workout", { startTime: startTime + 1 });
+    expect(wrong.isError).to.equal(true);
+    expect((await currentWorkout()).startTime).to.equal(startTime);
+    expect((await callTool("discard_workout")).isError).to.equal(true);
+
+    bridgeLog.reset();
+    const discarded = await callTool("discard_workout", { startTime });
+    expect(discarded.data, discarded.text).to.deep.equal({ discarded: true });
+    await receivePush();
+    expect(phone.state.storage.progress).to.deep.equal([]);
+    expect(phone.state.storage.history).to.deep.equal([]);
+    expect(phone.state.storage.programs[0].nextDay).to.equal(1);
+    expect(bridgeLog.names()).to.include("workout.discardWorkout");
+  });
+
   it("refuses an edit meant for a workout that is no longer the current one", async () => {
     const { startTime } = await currentWorkout();
     await SyncTestUtils_finishWorkout(phone);

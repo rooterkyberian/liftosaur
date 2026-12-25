@@ -705,33 +705,19 @@ async function loadWorkoutCtx(userId: string, user: ILimitedUserDao, di: IDI): P
 }
 
 // The phone writes the same record while the lifter logs sets. An unconditional write built from an older read would
-// reopen a set they just logged, so after a lost race the change is built again on a fresh read.
-async function updateLiveWorkout(
+// undo a set they just logged, so after a lost race the change is built again on a fresh read.
+async function retryLostRaces<T>(
   userId: string,
   user: ILimitedUserDao,
-  deviceId: string,
   di: IDI,
-  build: (ctx: IWorkoutCtx) => IApiResult<IHistoryRecord>
-): Promise<IApiResult<{ workout: IWorkoutPayload }>> {
+  attemptWrite: (current: ILimitedUserDao) => Promise<IApiResult<T> | "lost_race">
+): Promise<IApiResult<T>> {
   const userDao = new UserDao(di);
   let current = user;
   for (let attempt = 1; attempt <= MAX_WRITE_ATTEMPTS; attempt += 1) {
-    const loaded = await loadWorkoutCtx(userId, current, di);
-    if (!loaded.success) {
-      return loaded;
-    }
-    const built = build(loaded.data);
-    if (!built.success) {
-      return built;
-    }
-    const isStored = await userDao.applyStorageUpdateIfUnchanged(
-      current,
-      (old) => ({ ...old, progress: [built.data] }),
-      deviceId,
-      () => []
-    );
-    if (isStored) {
-      return ok({ workout: serializeWorkout(built.data, loaded.data.evaluated, loaded.data.settings) });
+    const outcome = await attemptWrite(current);
+    if (outcome !== "lost_race") {
+      return outcome;
     }
     const [fresh] = await userDao.getLimitedByIds([userId], { consistentRead: true });
     if (fresh == null) {
@@ -740,6 +726,34 @@ async function updateLiveWorkout(
     current = fresh;
   }
   return err(409, "conflict", "The workout kept changing while this was being saved. Read it again and retry");
+}
+
+async function updateLiveWorkout(
+  userId: string,
+  user: ILimitedUserDao,
+  deviceId: string,
+  di: IDI,
+  build: (ctx: IWorkoutCtx) => IApiResult<IHistoryRecord>
+): Promise<IApiResult<{ workout: IWorkoutPayload }>> {
+  return retryLostRaces(userId, user, di, async (current) => {
+    const loaded = await loadWorkoutCtx(userId, current, di);
+    if (!loaded.success) {
+      return loaded;
+    }
+    const built = build(loaded.data);
+    if (!built.success) {
+      return built;
+    }
+    const isStored = await new UserDao(di).applyStorageUpdateIfUnchanged(
+      current,
+      (old) => ({ ...old, progress: [built.data] }),
+      deviceId,
+      () => []
+    );
+    return isStored
+      ? ok({ workout: serializeWorkout(built.data, loaded.data.evaluated, loaded.data.settings) })
+      : "lost_race";
+  });
 }
 
 export async function ApiV1_getNextWorkout(
@@ -811,9 +825,18 @@ export async function ApiV1_startWorkout(
   if (!parsed.success) {
     return err(400, "invalid_input", issuesToMessage(parsed.issues));
   }
-  const { programId, week, dayInWeek, startTime } = parsed.output;
+  return retryLostRaces(userId, user, di, (current) => attemptStart(userId, current, parsed.output, identity, di));
+}
 
-  const built = await buildNextWorkout(userId, user, di, { programId, week, dayInWeek, startTime });
+async function attemptStart(
+  userId: string,
+  user: ILimitedUserDao,
+  input: v.InferOutput<typeof VStartInput>,
+  identity: IWorkoutIdentity,
+  di: IDI
+): Promise<IApiResult<{ workout: IWorkoutPayload }> | "lost_race"> {
+  const { startTime } = input;
+  const built = await buildNextWorkout(userId, user, di, input);
   if (!built.success) {
     return built;
   }
@@ -846,13 +869,14 @@ export async function ApiV1_startWorkout(
     }
     progress = { ...progress, startTime, updatedAt: startTime, date: new Date(startTime).toISOString() };
   }
-  if (ctx.client != null) {
-    progress = { ...progress, source: ctx.client };
-  }
-
-  const toStore = progress;
-  await userDao.applyStorageUpdate(user, (old) => ({ ...old, progress: [toStore] }), identity.deviceId);
-  return ok({ workout: serializeWorkout(toStore, requested.evaluated, requested.settings) });
+  const toStore = { ...progress, source: identity.client };
+  const isStored = await userDao.applyStorageUpdateIfUnchanged(
+    user,
+    (old) => ({ ...old, progress: [toStore] }),
+    identity.deviceId,
+    () => []
+  );
+  return isStored ? ok({ workout: serializeWorkout(toStore, requested.evaluated, requested.settings) }) : "lost_race";
 }
 
 export async function ApiV1_getCurrentWorkout(
@@ -987,7 +1011,17 @@ export async function ApiV1_finishWorkout(
   if (!parsed.success) {
     return err(400, "invalid_input", issuesToMessage(parsed.issues));
   }
-  const { startTime, endTime, intervals, notes } = parsed.output;
+  return retryLostRaces(userId, user, di, (current) => attemptFinish(userId, current, parsed.output, identity, di));
+}
+
+async function attemptFinish(
+  userId: string,
+  user: ILimitedUserDao,
+  input: v.InferOutput<typeof VFinishInput>,
+  identity: IWorkoutIdentity,
+  di: IDI
+): Promise<IApiResult<{ workout: IFinishedWorkoutSummary }> | "lost_race"> {
+  const { startTime, endTime, intervals, notes } = input;
   const userDao = new UserDao(di);
 
   const live = user.storage.progress?.[0];
@@ -1039,18 +1073,13 @@ export async function ApiV1_finishWorkout(
     return err(422, "program_error", scriptErrors[0]);
   }
 
-  // History first, progress cleared second. `applyStorageUpdate` fires the row write and its side effects through
-  // one `Promise.all`, so a partial failure here would otherwise leave the workout neither live nor in history —
-  // and the replay-by-startTime path above depends on the record existing.
-  await userDao.saveHistoryRecord(userId, record);
-
   const isAdHoc = newProgram.id === emptyProgramId;
   const [history, programs] = await Promise.all([
     userDao.getHistoryByUserId(userId),
     isAdHoc ? Promise.resolve(user.storage.programs) : userDao.getProgramsByUserId(userId),
   ]);
   user.storage = { ...user.storage, history, programs };
-  await userDao.applyStorageUpdate(
+  const isStored = await userDao.applyStorageUpdateIfUnchanged(
     user,
     (old) => ({
       ...old,
@@ -1071,12 +1100,14 @@ export async function ApiV1_finishWorkout(
       },
     }),
     identity.deviceId,
+    () => [],
+    // One transaction, so the workout is never gone from both places and a lost race leaves no history record behind.
     // An ad-hoc workout's program is synthesised, not stored — persisting it would add a phantom "Ad-Hoc Workout"
     // to the user's program list.
-    isAdHoc ? undefined : [userDao.saveProgram(userId, newProgram)]
+    [userDao.historyRecordPut(userId, record), ...(isAdHoc ? [] : [userDao.programPut(userId, newProgram)])]
   );
 
-  return ok({ workout: summarize(record, newProgram, ctx.settings) });
+  return isStored ? ok({ workout: summarize(record, newProgram, ctx.settings) }) : "lost_race";
 }
 
 export async function ApiV1_discardWorkout(
@@ -1095,28 +1126,31 @@ export async function ApiV1_discardWorkout(
   if (!parsed.success) {
     return err(400, "invalid_input", issuesToMessage(parsed.issues));
   }
-  const live = user.storage.progress?.[0];
-  if (live == null) {
-    return err(404, "no_active_workout", "There is no workout in progress");
-  }
-  if (live.startTime !== parsed.output.startTime) {
-    return err(409, "workout_mismatch", "The workout in progress is not the one you asked to discard");
-  }
-  await new UserDao(di).applyStorageUpdate(
-    user,
-    (old) => ({
-      ...old,
-      progress: [],
-      workoutOutcomes: WorkoutOutcome_add(old.workoutOutcomes, {
-        id: live.startTime,
-        outcome: "discard",
-        healthSync: false,
-        endTime: Date.now(),
+  return retryLostRaces(userId, user, di, async (current) => {
+    const live = current.storage.progress?.[0];
+    if (live == null) {
+      return err(404, "no_active_workout", "There is no workout in progress");
+    }
+    if (live.startTime !== parsed.output.startTime) {
+      return err(409, "workout_mismatch", "The workout in progress is not the one you asked to discard");
+    }
+    const isStored = await new UserDao(di).applyStorageUpdateIfUnchanged(
+      current,
+      (old) => ({
+        ...old,
+        progress: [],
+        workoutOutcomes: WorkoutOutcome_add(old.workoutOutcomes, {
+          id: live.startTime,
+          outcome: "discard",
+          healthSync: false,
+          endTime: Date.now(),
+        }),
       }),
-    }),
-    identity.deviceId
-  );
-  return ok({ discarded: true });
+      identity.deviceId,
+      () => []
+    );
+    return isStored ? ok({ discarded: true as const }) : "lost_race";
+  });
 }
 
 export function ApiV1_getWorkoutSettings(user: ILimitedUserDao): IApiResult<IWorkoutSettings> {

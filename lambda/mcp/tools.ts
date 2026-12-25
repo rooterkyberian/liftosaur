@@ -1,5 +1,6 @@
 import { MEASUREMENT_KEYS, MEASUREMENT_WRITE_KEYS } from "../utils/apiv1Measurements";
 import { WORKOUT_EDIT_OPERATION_TYPES } from "../utils/workoutEdit";
+import { emptyProgramId } from "../../src/models/program";
 
 export interface IMcpToolAnnotations {
   title?: string;
@@ -342,9 +343,55 @@ const mcpToolsWithoutOutputSchema: Omit<IMcpToolDef, "outputSchema">[] = [
   {
     name: "get_current_workout",
     description:
-      "Get the workout the user is doing right now: startTime, exercises in order (entryId, name, notes), and every warmup and working set (setId, target reps, weight and RPE, rest timer, and `completed` when it is already logged). Returns workout: null when no workout is in progress; only the user can start one, in the app. The user logs sets on their phone during the workout, so call this again before each edit instead of reusing an older result.",
+      "Get the workout the user is doing right now: startTime, exercises in order (entryId, name, notes), and every warmup and working set (setId, target reps, weight and RPE, rest timer, and `completed` when it is already logged). Returns workout: null when no workout is in progress. The user logs sets on their phone during the workout, so call this again before each edit instead of reusing an older result.",
     annotations: { title: "Get current workout", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "start_workout",
+    description: `Start a workout. It shows up in the user's app within seconds, ready to log. Without arguments it starts the next day of the user's current program. Pass programId for another program, and week with dayInWeek for another day of it. programId "${emptyProgramId}" starts an empty workout to fill with edit_current_workout. If that same day is already in progress, returns it unchanged. Fails if a different workout is in progress: finish or discard that one first, if the user agrees. Returns the workout in the same shape as get_current_workout.`,
+    annotations: { title: "Start workout", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        programId: { type: "string", description: "Program id from list_programs. Default: the current program." },
+        week: { type: "integer", description: "Week of the program, 1 is first. Needs dayInWeek." },
+        dayInWeek: { type: "integer", description: "Day of that week, 1 is first. Needs week." },
+      },
+    },
+  },
+  {
+    name: "finish_workout",
+    description:
+      "Finish the workout in progress: saves it to history, runs the program's progressions, and moves the program to its next day. It closes in the user's app within seconds and can't be reopened. Sets that are not logged are saved as not done. Sets logged on a phone that is offline have not arrived yet and are lost. So call get_current_workout first, and if sets are still open, ask the user whether they are done. Finishing the same workout again returns the first result. Returns a summary with nextDay.",
+    annotations: { title: "Finish workout", readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        startTime: {
+          type: "number",
+          description:
+            "startTime from get_current_workout. Names the workout to finish, so a newer one is never closed.",
+        },
+      },
+      required: ["startTime"],
+    },
+  },
+  {
+    name: "discard_workout",
+    description:
+      "Throw away the workout in progress with every set logged in it. Nothing is saved to history and the program stays on the same day. This can't be undone, so confirm with the user first. Use finish_workout to keep the workout.",
+    annotations: { title: "Discard workout", readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        startTime: {
+          type: "number",
+          description: "startTime from get_current_workout. Refused if a different workout is in progress.",
+        },
+      },
+      required: ["startTime"],
+    },
   },
   {
     name: "log_workout_sets",

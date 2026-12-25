@@ -1473,7 +1473,7 @@ Every write is safe to send again if you didn't get a reply. There's no idempote
 | 409 | `workout_already_active` | A different workout is already in progress |
 | 409 | `workout_start_time_taken` | That `startTime` belongs to a past workout |
 | 409 | `workout_mismatch` | The live workout isn't the one you asked to discard |
-| 409 | `conflict` | The phone kept changing the workout while your sets were being saved. Nothing was saved - refetch and retry |
+| 409 | `conflict` | The phone kept changing the workout while your write was being saved. Nothing was saved - refetch and retry |
 | 422 | `program_error` | A script in the program failed - not your fault; surface it and stop |
 
 ## Liftoscript and Liftoscript Workouts

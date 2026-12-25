@@ -130,7 +130,11 @@ import {
 } from "../models/progress";
 import { Reps_findNextEntryAndSetIndex } from "../models/set";
 import { INativeEffect, NativeEffects_apply } from "../models/nativeEffects";
-import { ProgressMerge_restTimerEffects, ProgressMerge_scrollToMovedEntry } from "../models/progressMerge";
+import {
+  ProgressMerge_nativeEffects,
+  ProgressMerge_scrollToMovedEntry,
+  ProgressMerge_showsNotification,
+} from "../models/progressMerge";
 import { IImportLinkData, ImportFromLink_importFromLink } from "../utils/importFromLink";
 import { getLatestMigrationVersion } from "../migrations/migrations";
 import { LogUtils_log } from "../utils/log";
@@ -531,13 +535,15 @@ async function _sync2(
           "Merge synced storage"
         );
         const afterProgress = newStorage.progress?.[0];
-        // A workout this device did not already have was started elsewhere, so its notification belongs there.
-        if (beforeProgress != null && beforeProgress !== afterProgress) {
+        const hasNotification = ProgressMerge_showsNotification(beforeProgress, afterProgress);
+        if (beforeProgress != null || hasNotification) {
           const { settings, subscription } = getState().storage;
           NativeEffects_apply(
             env,
-            ProgressMerge_restTimerEffects(beforeProgress, afterProgress, settings, subscription, Date.now())
+            ProgressMerge_nativeEffects(beforeProgress, afterProgress, settings, subscription, Date.now())
           );
+        }
+        if (hasNotification) {
           dispatch(Thunk_refreshLiveActivity());
         }
         if (getState().storage.email !== result.email || getState().user?.id !== result.user_id) {
@@ -1272,7 +1278,7 @@ export function Thunk_handleWatchStorageMerge(storageJson: string, isLiveActivit
         const afterProgress = mergedStorage.progress?.[0];
         NativeEffects_apply(
           env,
-          ProgressMerge_restTimerEffects(
+          ProgressMerge_nativeEffects(
             beforeProgress,
             afterProgress,
             mergedStorage.settings,
@@ -1305,9 +1311,6 @@ export function Thunk_handleWatchStorageMerge(storageJson: string, isLiveActivit
         }
 
         const progressIsNowEmpty = !mergedStorage.progress || mergedStorage.progress.length === 0;
-        if (hadProgress && progressIsNowEmpty) {
-          env.workout.discardWorkout();
-        }
         if (wasOnProgressScreen && hadProgress && progressIsNowEmpty) {
           dispatch(Thunk_pushScreen("main", undefined, { tab: "home" }));
         }

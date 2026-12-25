@@ -235,13 +235,18 @@ These are the tools the AI assistant can call on your behalf:
 
 ### Current Workout
 
-Start the workout in the app first. Changes affect only that workout, not your program.
+Changes show up in the app within seconds. Editing a workout affects only that workout, not your program. Finishing it runs your program's progressions, the same as the Finish button in the app.
+
+If your phone is offline, wait until it has synced before you finish through your assistant. Sets the phone hasn't sent yet are lost.
 
 | Tool | What it does |
 |------|-------------|
 | `get_current_workout` | Get the workout in progress: exercises, sets, targets, and what's already logged |
+| `start_workout` | Start the next workout of your program, another day, or an empty workout |
 | `log_workout_sets` | Mark sets as done, correct logged sets, or uncheck them |
 | `edit_current_workout` | Change set targets, add or remove sets, and add, swap, remove or reorder exercises. Sets you already logged are protected |
+| `finish_workout` | Save the workout to history, run progressions, and move to the next day. Doesn't save it to Apple Health or Health Connect |
+| `discard_workout` | Throw the workout away without saving it. Can't be undone |
 
 ### Workout History
 

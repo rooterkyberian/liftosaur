@@ -66,14 +66,20 @@ import {
   ApiV1_listFriends,
   ApiV1_updateFriendProgram,
 } from "../utils/apiv1Friends";
-import { ApiV1_editWorkout, ApiV1_getCurrentWorkout, ApiV1_writeSets } from "../utils/apiv1Workout";
+import {
+  ApiV1_discardWorkout,
+  ApiV1_editWorkout,
+  ApiV1_finishWorkout,
+  ApiV1_getCurrentWorkout,
+  ApiV1_startWorkout,
+  ApiV1_writeSets,
+} from "../utils/apiv1Workout";
+import { Progress_MCP_SOURCE } from "../../src/models/progress";
 import { IEither } from "../../src/utils/types";
 import { IMuscle, IExerciseKind } from "../../src/types";
 import * as v from "valibot";
 
 type IToolResult = IEither<unknown, IApiError>;
-
-const MCP_CLIENT = "mcp";
 
 function err(status: number, code: string, message: string): IToolResult {
   return { success: false, error: { status, code, message } };
@@ -296,7 +302,7 @@ export async function McpToolExecutor_execute(
     case "log_workout_sets": {
       const sets = parseJsonArrayArg(args.sets, "sets");
       return sets.success
-        ? ApiV1_writeSets(userId, user, { sets: sets.data }, { client: MCP_CLIENT, deviceId }, di)
+        ? ApiV1_writeSets(userId, user, { sets: sets.data }, { client: Progress_MCP_SOURCE, deviceId }, di)
         : sets;
     }
 
@@ -307,11 +313,38 @@ export async function McpToolExecutor_execute(
             userId,
             user,
             { startTime: asNumber(args.startTime), operations: operations.data },
-            { client: MCP_CLIENT, deviceId },
+            { client: Progress_MCP_SOURCE, deviceId },
             di
           )
         : operations;
     }
+
+    case "start_workout":
+      return ApiV1_startWorkout(
+        userId,
+        user,
+        { programId: args.programId, week: asNumber(args.week), dayInWeek: asNumber(args.dayInWeek) },
+        { client: Progress_MCP_SOURCE, deviceId },
+        di
+      );
+
+    case "finish_workout":
+      return ApiV1_finishWorkout(
+        userId,
+        user,
+        { startTime: asNumber(args.startTime) },
+        { client: Progress_MCP_SOURCE, deviceId },
+        di
+      );
+
+    case "discard_workout":
+      return ApiV1_discardWorkout(
+        userId,
+        user,
+        { startTime: asNumber(args.startTime) },
+        { client: Progress_MCP_SOURCE, deviceId },
+        di
+      );
 
     case "list_programs":
       return ApiV1_listPrograms(userId, user, di);

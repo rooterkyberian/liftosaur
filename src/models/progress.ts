@@ -817,6 +817,7 @@ export function Progress_showUpdateDate(progress: IHistoryRecord, date: string, 
 // Shared with the program grid: a superset is the same grouping whether you are reading a program or
 // performing it, so it gets the same color in both.
 export const Progress_supersetColors = ["red", "blue", "green", "purple"];
+export const Progress_MCP_SOURCE = "mcp";
 
 export function Progress_getColorToSupersetGroup(
   progress: Pick<IHistoryRecord, "entries">

@@ -1,6 +1,10 @@
 import "mocha";
 import { expect } from "chai";
-import { ProgressMerge_restTimerEffects, ProgressMerge_scrollToMovedEntry } from "../src/models/progressMerge";
+import {
+  ProgressMerge_nativeEffects,
+  ProgressMerge_scrollToMovedEntry,
+  ProgressMerge_showsNotification,
+} from "../src/models/progressMerge";
 import { Settings_build } from "../src/models/settings";
 import { Storage_getDefault } from "../src/models/storage";
 import { IHistoryEntry, IHistoryRecord, ISet, IStorage, ISubscription } from "../src/types";
@@ -68,27 +72,27 @@ describe("ProgressMerge_scrollToMovedEntry", () => {
   });
 });
 
-describe("ProgressMerge_restTimerEffects", () => {
+describe("ProgressMerge_nativeEffects", () => {
   it("does nothing when neither the timer nor the sets changed", () => {
     const before = buildProgress(resting);
-    expect(ProgressMerge_restTimerEffects(before, { ...before, notes: "x" }, settings, subscribed, now)).to.eql([]);
+    expect(ProgressMerge_nativeEffects(before, { ...before, notes: "x" }, settings, subscribed, now)).to.eql([]);
   });
 
   it("schedules the notification again when the sets change during a rest", () => {
     const before = buildProgress(resting);
     const after = { ...before, entries: [...before.entries] };
-    const effects = ProgressMerge_restTimerEffects(before, after, settings, subscribed, now);
+    const effects = ProgressMerge_nativeEffects(before, after, settings, subscribed, now);
     expect(effects.map((e) => e.type)).to.eql(["startTimer"]);
   });
 
   it("leaves the timer alone when the sets change and nobody is resting", () => {
     const before = buildProgress();
     const after = { ...before, entries: [...before.entries] };
-    expect(ProgressMerge_restTimerEffects(before, after, settings, subscribed, now)).to.eql([]);
+    expect(ProgressMerge_nativeEffects(before, after, settings, subscribed, now)).to.eql([]);
   });
 
   it("schedules a timer that another device started, with the time that is left", () => {
-    const effects = ProgressMerge_restTimerEffects(buildProgress(), buildProgress(resting), settings, subscribed, now);
+    const effects = ProgressMerge_nativeEffects(buildProgress(), buildProgress(resting), settings, subscribed, now);
     expect(effects.map((e) => e.type)).to.eql(["startTimer"]);
   });
 
@@ -96,9 +100,31 @@ describe("ProgressMerge_restTimerEffects", () => {
     const stop = [{ type: "stopTimer" }];
     const before = buildProgress(resting);
     const expired = buildProgress({ ...resting, timerSince: now - 200_000 });
-    expect(ProgressMerge_restTimerEffects(before, buildProgress(), settings, subscribed, now)).to.eql(stop);
-    expect(ProgressMerge_restTimerEffects(before, undefined, settings, subscribed, now)).to.eql(stop);
-    expect(ProgressMerge_restTimerEffects(buildProgress(), expired, settings, subscribed, now)).to.eql(stop);
-    expect(ProgressMerge_restTimerEffects(buildProgress(), before, settings, unsubscribed, now)).to.eql(stop);
+    expect(ProgressMerge_nativeEffects(before, buildProgress(), settings, subscribed, now)).to.eql(stop);
+    expect(ProgressMerge_nativeEffects(buildProgress(), expired, settings, subscribed, now)).to.eql(stop);
+    expect(ProgressMerge_nativeEffects(buildProgress(), before, settings, unsubscribed, now)).to.eql(stop);
+  });
+
+  it("ends the workout on this device when it was finished or discarded elsewhere", () => {
+    const ended = [{ type: "discardWorkout" }];
+    expect(ProgressMerge_nativeEffects(buildProgress(resting), undefined, settings, subscribed, now)).to.eql(ended);
+    expect(ProgressMerge_nativeEffects(buildProgress(), undefined, settings, unsubscribed, now)).to.eql(ended);
+    expect(ProgressMerge_nativeEffects(undefined, undefined, settings, subscribed, now)).to.eql([]);
+  });
+});
+
+describe("ProgressMerge_showsNotification", () => {
+  it("shows a workout that changed, and a new one only when MCP started it", () => {
+    const before = buildProgress();
+    expect(ProgressMerge_showsNotification(before, buildProgress())).to.equal(true);
+    expect(ProgressMerge_showsNotification(undefined, buildProgress({ source: "mcp" }))).to.equal(true);
+    expect(ProgressMerge_showsNotification(undefined, buildProgress({ source: "my-watch/1.0" }))).to.equal(false);
+    expect(ProgressMerge_showsNotification(undefined, buildProgress())).to.equal(false);
+  });
+
+  it("shows nothing when the workout stayed the same or ended", () => {
+    const before = buildProgress({ source: "mcp" });
+    expect(ProgressMerge_showsNotification(before, before)).to.equal(false);
+    expect(ProgressMerge_showsNotification(before, undefined)).to.equal(false);
   });
 });

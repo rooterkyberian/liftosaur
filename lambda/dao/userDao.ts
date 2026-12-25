@@ -1,5 +1,5 @@
 import { NativeAttributeValue } from "@aws-sdk/lib-dynamodb";
-import { DynamoUtil_sanitizeNumbers, IDynamoQueryPage } from "../utils/dynamo";
+import { DynamoUtil_sanitizeNumbers, IDynamoQueryPage, IDynamoTransactPut } from "../utils/dynamo";
 import {
   IStorage,
   IHistoryRecord,
@@ -553,12 +553,12 @@ export class UserDao {
     };
   }
 
+  public programPut(userId: string, program: IProgram): IDynamoTransactPut {
+    return { tableName: userTableNames[Utils_getEnv()].programs, item: { ...ProgramRow_pack(program), userId } };
+  }
+
   public async saveProgram(userId: string, program: IProgram): Promise<void> {
-    const env = Utils_getEnv();
-    await this.di.dynamo.put({
-      tableName: userTableNames[env].programs,
-      item: { ...ProgramRow_pack(program), userId },
-    });
+    await this.di.dynamo.put(this.programPut(userId, program));
   }
 
   public async deleteProgram(userId: string, id: string): Promise<void> {
@@ -585,12 +585,12 @@ export class UserDao {
     });
   }
 
+  public historyRecordPut(userId: string, record: IHistoryRecord): IDynamoTransactPut {
+    return { tableName: userTableNames[Utils_getEnv()].historyRecords, item: { ...record, userId } };
+  }
+
   public async saveHistoryRecord(userId: string, record: IHistoryRecord): Promise<void> {
-    const env = Utils_getEnv();
-    await this.di.dynamo.put({
-      tableName: userTableNames[env].historyRecords,
-      item: { ...record, userId },
-    });
+    await this.di.dynamo.put(this.historyRecordPut(userId, record));
   }
 
   public async deleteHistoryRecord(userId: string, id: number): Promise<void> {
@@ -683,7 +683,8 @@ export class UserDao {
     user: ILimitedUserDao,
     buildNewStorage: (oldStorage: IPartialStorage) => IPartialStorage,
     deviceId: string,
-    sideEffects: () => Promise<unknown>[]
+    sideEffects: () => Promise<unknown>[],
+    rowsInSameTransaction: IDynamoTransactPut[] = []
   ): Promise<boolean> {
     const loadedOriginalId = user.storage.originalId;
     const next = this.nextStorage(user.storage, buildNewStorage, deviceId);
@@ -700,6 +701,7 @@ export class UserDao {
               ? { expression: "#storage.#originalId = :originalId", attrs, values: { ":originalId": loadedOriginalId } }
               : { expression: "attribute_not_exists(#storage.#originalId)", attrs },
         },
+        ...rowsInSameTransaction.map((put) => ({ ...put, item: DynamoUtil_sanitizeNumbers(put.item) })),
       ],
     });
     if (!stored) {
